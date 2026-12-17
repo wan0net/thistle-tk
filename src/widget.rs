@@ -35,7 +35,7 @@ pub struct Size {
 }
 
 /// Sizing hint used by the layout engine.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum SizeHint {
     /// Fixed pixel size.
     Fixed(u32),
@@ -44,13 +44,8 @@ pub enum SizeHint {
     /// Flex-grow weight (like CSS `flex-grow`).
     Flex(f32),
     /// Size to content.
+    #[default]
     Auto,
-}
-
-impl Default for SizeHint {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +58,9 @@ pub struct CommonProps {
     pub id: WidgetId,
     /// Computed position — written by the layout engine.
     pub pos: Pos,
+    /// Explicit offset inside the parent. When present, this widget is
+    /// positioned as an overlay and does not consume flex layout space.
+    pub absolute_pos: Option<Pos>,
     /// Computed size — written by the layout engine.
     pub size: Size,
     /// Size hints consumed by the layout engine.
@@ -72,6 +70,18 @@ pub struct CommonProps {
     pub padding: (u16, u16, u16, u16),
     pub visible: bool,
     pub dirty: bool,
+    /// Border width in pixels (0 = no border).
+    pub border_width: u16,
+    /// Border color (semantic).
+    pub border_color: Color,
+    /// Corner radius for rounded borders (0 = square corners).
+    pub border_radius: u16,
+    /// Background color. Canonical location — checked before widget-specific bg.
+    pub bg_color: Option<Color>,
+    /// `true` while the widget is being touched / pressed down.
+    pub pressed: bool,
+    /// `true` when the widget holds keyboard focus.
+    pub focused: bool,
 }
 
 impl Default for CommonProps {
@@ -79,12 +89,19 @@ impl Default for CommonProps {
         Self {
             id: 0,
             pos: Pos::default(),
+            absolute_pos: None,
             size: Size::default(),
             width_hint: SizeHint::Auto,
             height_hint: SizeHint::Auto,
             padding: (0, 0, 0, 0),
             visible: true,
             dirty: true,
+            border_width: 0,
+            border_color: Color::TextSecondary,
+            border_radius: 0,
+            bg_color: None,
+            pressed: false,
+            focused: false,
         }
     }
 }
@@ -111,6 +128,29 @@ pub type OnPress = fn(WidgetId);
 
 /// Text-change callback: receives widget id and the new text.
 pub type OnChange = fn(WidgetId, &str);
+
+/// Small semantic glyphs rendered by the active toolkit.
+///
+/// These are deliberately named by meaning rather than by an app package. A
+/// launcher can map several compatible app IDs to one glyph while keeping the
+/// drawing native to monochrome and colour renderers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconKind {
+    Apps,
+    Folder,
+    Message,
+    Map,
+    Radio,
+    Note,
+    File,
+    Settings,
+    Terminal,
+    Assistant,
+    Store,
+    Reader,
+    Close,
+    Unknown,
+}
 
 // ---------------------------------------------------------------------------
 // Widget variants
@@ -175,6 +215,9 @@ pub struct ButtonWidget {
     pub bg_color: Color,
     pub text_color: Color,
     pub border_radius: u16,
+    /// Optional semantic icon. When present, the renderer uses a compact
+    /// phone-launcher tile layout with the glyph above the label.
+    pub icon: Option<IconKind>,
 }
 
 impl Default for ButtonWidget {
@@ -186,6 +229,7 @@ impl Default for ButtonWidget {
             bg_color: Color::Primary,
             text_color: Color::Background,
             border_radius: 4,
+            icon: None,
         }
     }
 }
@@ -256,17 +300,290 @@ impl Default for ImageWidget {
 unsafe impl Send for ImageWidget {}
 
 // ---------------------------------------------------------------------------
+// ListItem — contact rows, message previews, settings items
+// ---------------------------------------------------------------------------
+
+/// A list row with title, subtitle, optional badge, and press handler.
+#[derive(Clone, Debug)]
+pub struct ListItemWidget {
+    pub common: CommonProps,
+    pub title: HString<64>,
+    pub subtitle: HString<128>,
+    pub badge: HString<8>,
+    pub title_color: Color,
+    pub subtitle_color: Color,
+    pub badge_color: Color,
+    pub selected: bool,
+    pub on_press: Option<OnPress>,
+}
+
+impl Default for ListItemWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(40),
+                ..CommonProps::default()
+            },
+            title: HString::new(),
+            subtitle: HString::new(),
+            badge: HString::new(),
+            title_color: Color::Text,
+            subtitle_color: Color::TextSecondary,
+            badge_color: Color::Primary,
+            selected: false,
+            on_press: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ProgressBar — battery, signal, transfer progress
+// ---------------------------------------------------------------------------
+
+/// Horizontal progress bar with optional percentage text.
+#[derive(Clone, Debug)]
+pub struct ProgressBarWidget {
+    pub common: CommonProps,
+    pub value: u8,
+    pub max_value: u8,
+    pub bar_color: Color,
+    pub track_color: Color,
+    pub show_text: bool,
+}
+
+impl Default for ProgressBarWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(8),
+                ..CommonProps::default()
+            },
+            value: 0,
+            max_value: 100,
+            bar_color: Color::Primary,
+            track_color: Color::Surface,
+            show_text: false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Divider — horizontal or vertical separator
+// ---------------------------------------------------------------------------
+
+/// A thin separator line.
+#[derive(Clone, Debug)]
+pub struct DividerWidget {
+    pub common: CommonProps,
+    pub color: Color,
+    pub thickness: u16,
+    pub direction: Direction,
+}
+
+impl Default for DividerWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(1),
+                ..CommonProps::default()
+            },
+            color: Color::Surface,
+            thickness: 1,
+            direction: Direction::Row, // horizontal
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spacer — empty flex space
+// ---------------------------------------------------------------------------
+
+/// Takes up space in a flex layout without rendering anything.
+#[derive(Clone, Debug, Default)]
+pub struct SpacerWidget {
+    pub common: CommonProps,
+}
+
+// ---------------------------------------------------------------------------
+// StatusBar — fixed top bar with left/center/right text
+// ---------------------------------------------------------------------------
+
+/// Fixed-height bar with three text regions.
+#[derive(Clone, Debug)]
+pub struct StatusBarWidget {
+    pub common: CommonProps,
+    pub left_text: HString<32>,
+    pub center_text: HString<32>,
+    pub right_text: HString<32>,
+    pub bg_color: Color,
+    pub text_color: Color,
+}
+
+impl Default for StatusBarWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(16),
+                ..CommonProps::default()
+            },
+            left_text: HString::new(),
+            center_text: HString::new(),
+            right_text: HString::new(),
+            bg_color: Color::Surface,
+            text_color: Color::Text,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Switch — toggle on/off
+// ---------------------------------------------------------------------------
+
+/// Toggle switch (on/off).
+#[derive(Clone, Debug)]
+pub struct SwitchWidget {
+    pub common: CommonProps,
+    pub on: bool,
+    pub on_color: Color,
+    pub off_color: Color,
+    pub on_change: Option<OnChange>,
+}
+
+impl Default for SwitchWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                width_hint: SizeHint::Fixed(44),
+                height_hint: SizeHint::Fixed(24),
+                ..CommonProps::default()
+            },
+            on: false,
+            on_color: Color::Primary,
+            off_color: Color::TextSecondary,
+            on_change: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Checkbox — check/uncheck with label
+// ---------------------------------------------------------------------------
+
+/// Checkbox with an optional label to the right.
+#[derive(Clone, Debug)]
+pub struct CheckboxWidget {
+    pub common: CommonProps,
+    pub checked: bool,
+    pub label: HString<64>,
+    pub on_change: Option<OnChange>,
+}
+
+impl Default for CheckboxWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(20),
+                ..CommonProps::default()
+            },
+            checked: false,
+            label: HString::new(),
+            on_change: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Slider — horizontal slider (0-100 range)
+// ---------------------------------------------------------------------------
+
+/// Horizontal slider with a draggable thumb.
+#[derive(Clone, Debug)]
+pub struct SliderWidget {
+    pub common: CommonProps,
+    pub value: u8,
+    pub min: u8,
+    pub max: u8,
+    pub track_color: Color,
+    pub fill_color: Color,
+    pub thumb_color: Color,
+    pub on_change: Option<OnChange>,
+}
+
+impl Default for SliderWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                width_hint: SizeHint::Fixed(120),
+                height_hint: SizeHint::Fixed(24),
+                ..CommonProps::default()
+            },
+            value: 50,
+            min: 0,
+            max: 100,
+            track_color: Color::TextSecondary,
+            fill_color: Color::Primary,
+            thumb_color: Color::Primary,
+            on_change: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dropdown — select from a list of options
+// ---------------------------------------------------------------------------
+
+/// Dropdown select with a list of options.
+#[derive(Clone, Debug)]
+pub struct DropdownWidget {
+    pub common: CommonProps,
+    pub options: heapless::Vec<HString<32>, 16>,
+    pub selected: u8,
+    pub open: bool,
+    pub bg_color: Color,
+    pub text_color: Color,
+    pub on_change: Option<OnChange>,
+}
+
+impl Default for DropdownWidget {
+    fn default() -> Self {
+        Self {
+            common: CommonProps {
+                height_hint: SizeHint::Fixed(28),
+                ..CommonProps::default()
+            },
+            options: heapless::Vec::new(),
+            selected: 0,
+            open: false,
+            bg_color: Color::Surface,
+            text_color: Color::Text,
+            on_change: None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Widget enum
 // ---------------------------------------------------------------------------
 
 /// A widget in the UI tree.
 #[derive(Clone, Debug)]
+// Keep widget values inline in the arena without per-widget allocations.
+#[allow(clippy::large_enum_variant)]
 pub enum Widget {
     Container(ContainerWidget),
     Label(LabelWidget),
     Button(ButtonWidget),
     TextInput(TextInputWidget),
     Image(ImageWidget),
+    ListItem(ListItemWidget),
+    ProgressBar(ProgressBarWidget),
+    Divider(DividerWidget),
+    Spacer(SpacerWidget),
+    StatusBar(StatusBarWidget),
+    Switch(SwitchWidget),
+    Checkbox(CheckboxWidget),
+    Slider(SliderWidget),
+    Dropdown(DropdownWidget),
 }
 
 impl Widget {
@@ -278,6 +595,15 @@ impl Widget {
             Widget::Button(w) => &w.common,
             Widget::TextInput(w) => &w.common,
             Widget::Image(w) => &w.common,
+            Widget::ListItem(w) => &w.common,
+            Widget::ProgressBar(w) => &w.common,
+            Widget::Divider(w) => &w.common,
+            Widget::Spacer(w) => &w.common,
+            Widget::StatusBar(w) => &w.common,
+            Widget::Switch(w) => &w.common,
+            Widget::Checkbox(w) => &w.common,
+            Widget::Slider(w) => &w.common,
+            Widget::Dropdown(w) => &w.common,
         }
     }
 
@@ -289,6 +615,15 @@ impl Widget {
             Widget::Button(w) => &mut w.common,
             Widget::TextInput(w) => &mut w.common,
             Widget::Image(w) => &mut w.common,
+            Widget::ListItem(w) => &mut w.common,
+            Widget::ProgressBar(w) => &mut w.common,
+            Widget::Divider(w) => &mut w.common,
+            Widget::Spacer(w) => &mut w.common,
+            Widget::StatusBar(w) => &mut w.common,
+            Widget::Switch(w) => &mut w.common,
+            Widget::Checkbox(w) => &mut w.common,
+            Widget::Slider(w) => &mut w.common,
+            Widget::Dropdown(w) => &mut w.common,
         }
     }
 }
