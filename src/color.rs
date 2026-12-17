@@ -7,7 +7,7 @@
 
 /// Semantic color that gets resolved by the theme at render time.
 /// Apps use these — never raw pixel values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Color {
     // -- Theme colors (resolved at render time) --
     /// Primary brand / UI chrome color.
@@ -17,6 +17,7 @@ pub enum Color {
     /// Card / surface background (slightly different from page bg).
     Surface,
     /// Primary text color.
+    #[default]
     Text,
     /// Secondary / muted text color.
     TextSecondary,
@@ -24,6 +25,10 @@ pub enum Color {
     Accent,
     /// Error / destructive action color.
     Error,
+    /// Success / positive action color (green).
+    Success,
+    /// Warning / caution color (amber).
+    Warning,
 
     // -- Explicit colors --
     /// Explicit RGB value. On e-paper the renderer thresholds to B/W.
@@ -47,11 +52,5 @@ impl Color {
         let g = ((hex >> 8) & 0xFF) as u8;
         let b = (hex & 0xFF) as u8;
         Self::Rgb(r, g, b)
-    }
-}
-
-impl Default for Color {
-    fn default() -> Self {
-        Self::Text
     }
 }

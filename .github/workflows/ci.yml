@@ -24,6 +24,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
@@ -32,8 +34,19 @@ jobs:
             . -> target
             compiler -> target
 
-      - name: Test toolkit
-        run: cargo test --locked --all-targets
+      - name: Check formatting
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path compiler/Cargo.toml --all --check
 
-      - name: Test compiler units
-        run: cargo test --manifest-path compiler/Cargo.toml --locked --lib --bins
+      - name: Lint toolkit and compiler
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --manifest-path compiler/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Test toolkit and compiler
+        run: |
+          cargo test --locked --all-targets
+          cargo test --locked --doc
+          cargo test --manifest-path compiler/Cargo.toml --locked --all-targets
+          cargo test --manifest-path compiler/Cargo.toml --locked --doc
